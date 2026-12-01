@@ -1,7 +1,11 @@
-# Everything by default
-*
-
-# Only include what's needed at runtime
-!dist
-!package.json
-!package-lock.json
+.git
+node_modules
+dist
+coverage
+.env
+.env.*
+!.env.example
+*.db
+*.db-shm
+*.db-wal
+.rewind-session-secret
