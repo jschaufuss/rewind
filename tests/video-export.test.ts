@@ -5,7 +5,22 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Server } from 'node:http';
-import { exportVideo } from '../server/video-export.ts';
+import { audioDecodeSucceeded, exportVideo } from '../server/video-export.ts';
+
+describe('audio stream closure', () => {
+  const tenSeconds = 10 * 44_100 * 2 * 2 + 78;
+  it('accepts a cancelled encoder pipe only after successful complete output', () => {
+    expect(audioDecodeSucceeded(0, 'ECANCELED', tenSeconds, 10, false)).toBe(true);
+    expect(audioDecodeSucceeded(0, 'ECANCELED', tenSeconds / 2, 10, false)).toBe(false);
+    expect(audioDecodeSucceeded(1, 'ECANCELED', tenSeconds, 10, false)).toBe(false);
+    expect(audioDecodeSucceeded(0, 'ECONNRESET', tenSeconds, 10, false)).toBe(false);
+  });
+  it('allows a short song only if its stream actually ended', () => {
+    expect(audioDecodeSucceeded(0, 'EPIPE', 44_100 * 2 * 2, 10, true)).toBe(true);
+    expect(audioDecodeSucceeded(0, 'EPIPE', 44_100 * 2 * 2, 10, false)).toBe(false);
+    expect(audioDecodeSucceeded(0, 'ECANCELED', 78, 10, true)).toBe(false);
+  });
+});
 
 const hasFfmpeg = spawnSync('ffmpeg', ['-version']).status === 0;
 const describeWithFfmpeg = hasFfmpeg ? describe : describe.skip;
@@ -34,8 +49,18 @@ describeWithFfmpeg('video export with ffmpeg', () => {
     jpeg = `data:image/jpeg;base64,${readFileSync(join(temp, 'slide.jpg')).toString('base64')}`;
     const app = express();
     app.use(express.json({ limit: '32mb' }));
-    app.get('/api/stream/:id', (req, res) => { streamRequests++; rangeHeaders.push(req.headers.range); res.type('audio/mpeg').send(req.params['id'] === 'metadata' ? largeMetadata : readFileSync(join(temp, req.params['id'] === 'song2' ? 'tone2.mp3' : 'tone.mp3'))); });
-    app.post('/export', (req, res) => { void exportVideo(req, res, new Set(['song', 'metadata', 'song2', 'song3']), 'test-user'); });
+    app.get('/api/stream/:id', (req, res) => {
+      streamRequests++;
+      rangeHeaders.push(req.headers.range);
+      if (req.params['id'] === 'broken') {
+        res.type('audio/mpeg');
+        res.write(readFileSync(join(temp, 'tone.mp3')).subarray(0, 20_000));
+        setTimeout(() => res.destroy(), 50);
+        return;
+      }
+      res.type('audio/mpeg').send(req.params['id'] === 'metadata' ? largeMetadata : readFileSync(join(temp, req.params['id'] === 'song2' ? 'tone2.mp3' : 'tone.mp3')));
+    });
+    app.post('/export', (req, res) => { void exportVideo(req, res, new Set(['song', 'metadata', 'song2', 'song3', 'broken']), 'test-user'); });
     server = await new Promise<Server>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     const address = server.address();
     if (!address || typeof address === 'string') throw new Error('Missing address');
@@ -135,5 +160,13 @@ describeWithFfmpeg('video export with ffmpeg', () => {
     // In the 400 ms centered on the transition, both frequencies must be audible.
     expect(magnitude(440, 9.8 * 8000)).toBeGreaterThan(0.005);
     expect(magnitude(880, 9.8 * 8000)).toBeGreaterThan(0.005);
+  }, 30_000);
+  it('rejects a genuinely interrupted soundtrack', async () => {
+    let response: Response;
+    do {
+      response = await fetch(`${base}/export`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slides: [{ image: png, songId: 'broken', offset: 0 }] }) });
+      if (response.status === 429) await new Promise((resolve) => setTimeout(resolve, 50));
+    } while (response.status === 429);
+    expect(response.status).toBe(500);
   }, 30_000);
 });

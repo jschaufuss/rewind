@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
@@ -14,6 +14,18 @@ const SLIDE_SECONDS = 10;
 const CROSSFADE_SECONDS = 1.2;
 type Slide = { image: string; songId: string | null; offset: number };
 
+const EXPECTED_PIPE_CLOSE = new Set(['EPIPE', 'ERR_STREAM_PREMATURE_CLOSE', 'ECANCELED']);
+
+/** A closed input pipe is safe only when FFmpeg succeeded and produced usable audio. */
+export function audioDecodeSucceeded(exit: number | null, errorCode: string | undefined, bytes: number, duration: number, sourceEnded: boolean): boolean {
+  if (exit !== 0 || bytes < 8_820) return false; // At least 50 ms of 44.1 kHz stereo s16 audio.
+  if (!errorCode) return true;
+  if (!EXPECTED_PIPE_CLOSE.has(errorCode)) return false;
+  // A complete short song may legitimately end early. If the source did not
+  // end, FFmpeg must have written (within one frame of) the requested duration.
+  return sourceEnded || bytes >= Math.max(0, duration - 0.25) * 44_100 * 2 * 2;
+}
+
 /** Decode a bounded stream rather than treating an arbitrary byte prefix as an MP3. */
 async function prepareAudio(response: globalThis.Response, output: string, duration: number): Promise<void> {
   if (!response.body) throw new Error('Empty soundtrack');
@@ -27,9 +39,11 @@ async function prepareAudio(response: globalThis.Response, output: string, durat
     else callback(null, chunk);
   } });
   const source = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
+  let sourceEnded = false;
+  source.once('end', () => { sourceEnded = true; });
   const pumping = pipeline(source, limit, child.stdin).catch((error: NodeJS.ErrnoException) => {
     // ffmpeg closes stdin once the required audio has been decoded.
-    if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_PREMATURE_CLOSE') child.kill();
+    if (!error.code || !EXPECTED_PIPE_CLOSE.has(error.code)) child.kill();
     return error;
   });
   const timeout = setTimeout(() => child.kill('SIGKILL'), 60_000);
@@ -38,7 +52,8 @@ async function prepareAudio(response: globalThis.Response, output: string, durat
     child.once('close', resolve);
   }).finally(() => clearTimeout(timeout));
   const inputError = await pumping;
-  if (exit !== 0 || (inputError && inputError.code !== 'EPIPE' && inputError.code !== 'ERR_STREAM_PREMATURE_CLOSE')) {
+  const outputBytes = await stat(output).then((info) => info.size, () => 0);
+  if (!audioDecodeSucceeded(exit, inputError?.code, outputBytes, duration, sourceEnded)) {
     throw new Error(`Soundtrack decoding failed: ${stderr || inputError?.message || 'unknown error'}`);
   }
 }
