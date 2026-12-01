@@ -25,7 +25,8 @@ describeWithFfmpeg('video export with ffmpeg', () => {
     temp = mkdtempSync(join(tmpdir(), 'rewind-video-test-'));
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=64x64:d=0.1', '-frames:v', '1', join(temp, 'slide.png')]);
     execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=blue:s=64x64:d=0.1', '-frames:v', '1', join(temp, 'slide.jpg')]);
-    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=12', '-c:a', 'libmp3lame', join(temp, 'tone.mp3')]);
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=30', '-af', 'volume=0.15+0.8*t/30:eval=frame', '-c:a', 'libmp3lame', join(temp, 'tone.mp3')]);
+    execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=880:duration=30', '-c:a', 'libmp3lame', join(temp, 'tone2.mp3')]);
     const tagSize = 300_000;
     const header = Buffer.from([0x49, 0x44, 0x33, 4, 0, 0, (tagSize >> 21) & 127, (tagSize >> 14) & 127, (tagSize >> 7) & 127, tagSize & 127]);
     largeMetadata = Buffer.concat([header, Buffer.alloc(tagSize), readFileSync(join(temp, 'tone.mp3'))]);
@@ -33,7 +34,7 @@ describeWithFfmpeg('video export with ffmpeg', () => {
     jpeg = `data:image/jpeg;base64,${readFileSync(join(temp, 'slide.jpg')).toString('base64')}`;
     const app = express();
     app.use(express.json({ limit: '32mb' }));
-    app.get('/api/stream/:id', (req, res) => { streamRequests++; rangeHeaders.push(req.headers.range); res.type('audio/mpeg').send(req.params['id'] === 'metadata' ? largeMetadata : readFileSync(join(temp, 'tone.mp3'))); });
+    app.get('/api/stream/:id', (req, res) => { streamRequests++; rangeHeaders.push(req.headers.range); res.type('audio/mpeg').send(req.params['id'] === 'metadata' ? largeMetadata : readFileSync(join(temp, req.params['id'] === 'song2' ? 'tone2.mp3' : 'tone.mp3'))); });
     app.post('/export', (req, res) => { void exportVideo(req, res, new Set(['song', 'metadata', 'song2', 'song3']), 'test-user'); });
     server = await new Promise<Server>((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     const address = server.address();
@@ -63,6 +64,15 @@ describeWithFfmpeg('video export with ffmpeg', () => {
     expect(probe.stderr).toContain('Audio: aac');
     expect(rangeHeaders).toEqual([undefined]);
     expect(streamRequests).toBe(1);
+    // The test tone grows louder over time. A restart at ten seconds would
+    // return to its initial volume instead of continuing to grow.
+    const pcm = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '8000', '-f', 'f32le', 'pipe:1'], { maxBuffer: 2_000_000 });
+    const rms = (second: number) => {
+      let sum = 0;
+      for (let i = second * 8000; i < (second + 1) * 8000; i++) sum += pcm.readFloatLE(i * 4) ** 2;
+      return Math.sqrt(sum / 8000);
+    };
+    expect(rms(11)).toBeGreaterThan(rms(1) * 1.5);
     const { annualVideoAttachment } = await import('../server/video-attachment.ts');
     expect(await annualVideoAttachment('test-user', 2026)).not.toBeNull();
     expect(await annualVideoAttachment('different-user', 2026)).toBeNull();
@@ -101,4 +111,29 @@ describeWithFfmpeg('video export with ffmpeg', () => {
     expect(peak).not.toBeNull();
     expect(Number(peak?.[1])).toBeGreaterThan(-40);
   }, 60_000);
+  it('crossfades different songs across the slide boundary', async () => {
+    let response: Response;
+    do {
+      response = await fetch(`${base}/export`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ slides: [{ image: png, songId: 'song', offset: 0 }, { image: png, songId: 'song2', offset: 0 }] }) });
+      if (response.status === 429) await new Promise((resolve) => setTimeout(resolve, 50));
+    } while (response.status === 429);
+    expect(response.status).toBe(200);
+    const file = join(temp, 'crossfade.mp4');
+    writeFileSync(file, Buffer.from(await response.arrayBuffer()));
+    const pcm = execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-vn', '-ac', '1', '-ar', '8000', '-f', 'f32le', 'pipe:1'], { maxBuffer: 2_000_000 });
+    const magnitude = (frequency: number, start: number) => {
+      let sin = 0, cos = 0;
+      const count = 3200;
+      for (let i = 0; i < count; i++) {
+        const sample = pcm.readFloatLE((start + i) * 4);
+        const phase = 2 * Math.PI * frequency * i / 8000;
+        sin += sample * Math.sin(phase);
+        cos += sample * Math.cos(phase);
+      }
+      return 2 * Math.hypot(sin, cos) / count;
+    };
+    // In the 400 ms centered on the transition, both frequencies must be audible.
+    expect(magnitude(440, 9.8 * 8000)).toBeGreaterThan(0.005);
+    expect(magnitude(880, 9.8 * 8000)).toBeGreaterThan(0.005);
+  }, 30_000);
 });

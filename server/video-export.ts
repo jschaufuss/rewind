@@ -11,12 +11,13 @@ let busy = false;
 const MAX_SLIDES = 14;
 const MAX_IMAGE_BYTES = 2_000_000;
 const SLIDE_SECONDS = 10;
+const CROSSFADE_SECONDS = 1.2;
 type Slide = { image: string; songId: string | null; offset: number };
 
 /** Decode a bounded stream rather than treating an arbitrary byte prefix as an MP3. */
-async function prepareAudio(response: globalThis.Response, output: string): Promise<void> {
+async function prepareAudio(response: globalThis.Response, output: string, duration: number): Promise<void> {
   if (!response.body) throw new Error('Empty soundtrack');
-  const child = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', 'pipe:0', '-t', String(SLIDE_SECONDS), '-vn', '-af', 'aresample=44100,aformat=sample_fmts=s16:channel_layouts=stereo,apad', '-c:a', 'pcm_s16le', output], { stdio: ['pipe', 'ignore', 'pipe'] });
+  const child = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', 'pipe:0', '-t', String(duration), '-vn', '-af', 'aresample=44100,aformat=sample_fmts=s16:channel_layouts=stereo', '-c:a', 'pcm_s16le', output], { stdio: ['pipe', 'ignore', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (data: Buffer) => { stderr = (stderr + data.toString()).slice(-4000); });
   let bytes = 0;
@@ -68,8 +69,28 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
   let dir: string | undefined;
   try {
     dir = await mkdtemp(join(tmpdir(), 'rewind-video-'));
+    // Consecutive slides with the same song form one continuous audio run.
+    const runs: Array<{ songId: string | null; offset: number; first: number; end: number }> = [];
+    for (let i = 0; i < parsed.length; i++) {
+      const slide = parsed[i]!;
+      const last = runs[runs.length - 1];
+      if (last && last.songId === slide.songId) last.end = i + 1;
+      else runs.push({ songId: slide.songId, offset: slide.offset, first: i, end: i + 1 });
+    }
+    const bounds = (run: typeof runs[number]) => {
+      const start = Math.max(0, run.first * SLIDE_SECONDS - CROSSFADE_SECONDS / 2);
+      const end = Math.min(parsed.length * SLIDE_SECONDS, run.end * SLIDE_SECONDS + CROSSFADE_SECONDS / 2);
+      return { start, duration: end - start };
+    };
     const audioCache = new Map<string, string>();
-    const uniqueSongs = [...new Map(parsed.filter((slide) => slide.songId !== null).map((slide) => [`${slide.songId}:${slide.offset}`, slide])).entries()];
+    const needed = new Map<string, { songId: string; offset: number; duration: number }>();
+    for (const run of runs) {
+      if (!run.songId) continue;
+      const key = `${run.songId}:${run.offset}`;
+      const duration = Math.max(needed.get(key)?.duration ?? 0, bounds(run).duration);
+      needed.set(key, { songId: run.songId, offset: run.offset, duration });
+    }
+    const uniqueSongs = [...needed.entries()];
     for (let start = 0; start < uniqueSongs.length; start += 3) {
       const outcomes = await Promise.allSettled(uniqueSongs.slice(start, start + 3).map(async ([key, slide], index) => {
         const url = new URL(`/api/stream/${encodeURIComponent(slide.songId!)}`, `http://127.0.0.1:${process.env['PORT'] || 4000}`);
@@ -79,7 +100,7 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
         const contentType = response.headers.get('content-type') ?? '';
         if (!response.ok || !response.body || !(contentType.startsWith('audio/') || contentType.startsWith('application/octet-stream'))) throw new Error('Could not load a soundtrack');
         const audioPath = join(dir!, `audio-${start + index}.wav`);
-        await prepareAudio(response, audioPath);
+        await prepareAudio(response, audioPath, slide.duration);
         return [key, audioPath] as const;
       }));
       for (const outcome of outcomes) {
@@ -89,27 +110,34 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
     }
     const args: string[] = ['-hide_banner', '-loglevel', 'error', '-y'];
     const filters: string[] = [];
-    const pairs: string[] = [];
-    let input = 0;
+    const videos: string[] = [];
     for (let i = 0; i < parsed.length; i++) {
       const slide = parsed[i]!;
       const imagePath = join(dir, `${i}.${slide.image[0] === 0xff ? 'jpg' : 'png'}`);
       await writeFile(imagePath, slide.image, { mode: 0o600 });
       args.push('-loop', '1', '-framerate', '10', '-t', String(SLIDE_SECONDS), '-i', imagePath);
-      const videoIndex = input++;
-      if (slide.songId) {
-        const audioPath = audioCache.get(`${slide.songId}:${slide.offset}`);
+      filters.push(`[${i}:v]scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=10,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`);
+      videos.push(`[v${i}]`);
+    }
+    const audios: string[] = [];
+    for (let i = 0; i < runs.length; i++) {
+      const run = runs[i]!;
+      const { start, duration } = bounds(run);
+      if (run.songId) {
+        const audioPath = audioCache.get(`${run.songId}:${run.offset}`);
         if (!audioPath) throw new Error('Soundtrack not loaded');
         args.push('-i', audioPath);
       } else {
-        args.push('-f', 'lavfi', '-t', String(SLIDE_SECONDS), '-i', 'anullsrc=r=44100:cl=stereo');
+        args.push('-f', 'lavfi', '-t', String(duration), '-i', 'anullsrc=r=44100:cl=stereo');
       }
-      const audioIndex = input++;
-      filters.push(`[${videoIndex}:v]scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=10,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`);
-      filters.push(`[${audioIndex}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${SLIDE_SECONDS},asetpts=PTS-STARTPTS[a${i}]`);
-      pairs.push(`[v${i}][a${i}]`);
+      const fadeIn = i > 0 ? `,afade=t=in:st=0:d=${CROSSFADE_SECONDS}` : '';
+      const fadeOut = i < runs.length - 1 ? `,afade=t=out:st=${duration - CROSSFADE_SECONDS}:d=${CROSSFADE_SECONDS}` : '';
+      const delay = Math.round(start * 1000);
+      filters.push(`[${parsed.length + i}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,aloop=loop=-1:size=${Math.ceil(duration * 44100)},apad,atrim=duration=${duration},asetpts=PTS-STARTPTS${fadeIn}${fadeOut},adelay=${delay}|${delay}[a${i}]`);
+      audios.push(`[a${i}]`);
     }
-    filters.push(`${pairs.join('')}concat=n=${parsed.length}:v=1:a=1[v][a]`);
+    filters.push(`${videos.join('')}concat=n=${parsed.length}:v=1:a=0[v]`);
+    filters.push(`${audios.join('')}amix=inputs=${runs.length}:duration=longest:normalize=0,atrim=duration=${parsed.length * SLIDE_SECONDS}[a]`);
     const output = join(dir, 'wrapped.mp4');
     args.push('-filter_complex', filters.join(';'), '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', output);
     await new Promise<void>((resolve, reject) => {
