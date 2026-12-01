@@ -97,16 +97,29 @@ export function wrappedMessage(username: string, year: number, baseUrl: string, 
   };
 }
 
-export function startMailScheduler(db: Database, summaryFor: (userId: string, year: number) => WrappedSummary): void {
+function mailTransport() {
   const host = process.env['SMTP_HOST'];
-  const from = process.env['SMTP_FROM'];
-  const baseUrl = process.env['PUBLIC_URL'];
-  if (!host || !from || !baseUrl) return;
+  if (!host) throw new Error('SMTP is not configured');
   const port = Number(process.env['SMTP_PORT'] ?? 587);
   const username = process.env['SMTP_USER'];
   const password = process.env['SMTP_PASSWORD'];
   const secure = process.env['SMTP_SECURE'] === 'true';
-  const transport = nodemailer.createTransport({ host, port, secure, requireTLS: !secure && process.env['SMTP_REQUIRE_TLS'] !== 'false', connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 60_000, ...(username && password ? { auth: { user: username, pass: password } } : {}) });
+  return nodemailer.createTransport({ host, port, secure, requireTLS: !secure && process.env['SMTP_REQUIRE_TLS'] !== 'false', connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 60_000, ...(username && password ? { auth: { user: username, pass: password } } : {}) });
+}
+
+export async function sendTestWrappedMail(email: string, username: string, year: number, summary: WrappedSummary): Promise<void> {
+  const from = process.env['SMTP_FROM'];
+  const baseUrl = process.env['PUBLIC_URL'];
+  if (!from || !baseUrl) throw new Error('SMTP is not configured');
+  const message = wrappedMessage(username, year, baseUrl, summary);
+  await mailTransport().sendMail({ from, to: email, ...message, subject: `[Test] ${message.subject}` });
+}
+
+export function startMailScheduler(db: Database, summaryFor: (userId: string, year: number) => WrappedSummary): void {
+  const from = process.env['SMTP_FROM'];
+  const baseUrl = process.env['PUBLIC_URL'];
+  if (!process.env['SMTP_HOST'] || !from || !baseUrl) return;
+  const transport = mailTransport();
   let working = false;
   const tick = async (): Promise<void> => {
     if (working) return;

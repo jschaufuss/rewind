@@ -19,6 +19,8 @@
       </label>
       <label class="flex items-center gap-3 text-ink"><input type="checkbox" [.checked]="enabled" (change)="setEnabled($event.target.checked)" /> Jährlichen Versand aktivieren</label>
       <button type="submit" [disabled]="loading || !configured" class="rounded-xl bg-selected px-5 py-3 font-semibold text-on-selected disabled:opacity-50">Speichern</button>
+      <button type="button" (click)="sendTest()" [disabled]="loading || !configured || !savedEmail" class="ml-2 rounded-xl border border-edge-raised px-5 py-3 font-semibold text-ink disabled:opacity-50">Testmail senden</button>
+      <p *if="savedEmail" class="text-sm text-ink-muted">Die Testmail geht an die gespeicherte Adresse {{ savedEmail }} und verändert den jährlichen Versand nicht.</p>
       <p *if="message" role="status" class="text-sm text-ink-soft">{{ message }}</p>
     </form>
   </div>

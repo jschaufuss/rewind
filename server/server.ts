@@ -4,7 +4,7 @@ import express from 'express';
 import { libraryRouter } from './library.ts';
 import { soundtrackFor } from './soundtrack.ts';
 import { parseSort, rankBy, type Sort } from './sort.ts';
-import { getMailSettings, openMailStore, saveMailSettings, startMailScheduler } from './wrapped-mail.ts';
+import { getMailSettings, openMailStore, saveMailSettings, sendTestWrappedMail, startMailScheduler } from './wrapped-mail.ts';
 import { exportVideo } from './video-export.ts';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
@@ -413,6 +413,31 @@ app.post('/api/wrapped-mail', jsonParser, (req, res) => {
     res.json(saveMailSettings(getMailDb(), auth.uid, auth.username, req.body));
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid settings' });
+  }
+});
+
+const testMailLimits = new Map<string, number>();
+app.post('/api/wrapped-mail/test', jsonParser, async (req, res) => {
+  noCache(res);
+  const auth = requireAuth(req, res);
+  if (!auth) return;
+  if (!req.is('application/json') || req.headers['sec-fetch-site'] === 'cross-site') {
+    res.status(403).json({ error: 'Cross-site submissions are not allowed' }); return;
+  }
+  if (!mailConfigured()) { res.status(503).json({ error: 'SMTP is not configured' }); return; }
+  const settings = getMailSettings(getMailDb(), auth.uid);
+  if (!settings) { res.status(400).json({ error: 'Save an email address first' }); return; }
+  const now = Date.now();
+  for (const [uid, until] of testMailLimits) if (until <= now) testMailLimits.delete(uid);
+  if ((testMailLimits.get(auth.uid) ?? 0) > now) { res.status(429).json({ error: 'Please wait before sending another test' }); return; }
+  testMailLimits.set(auth.uid, now + 60_000);
+  try {
+    const year = Number(new Intl.DateTimeFormat('en', { timeZone: settings.timezone, year: 'numeric' }).format(new Date()));
+    await sendTestWrappedMail(settings.email, auth.username, year, wrappedSummary(auth.uid, year));
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('[wrapped-mail] Test failed:', error instanceof Error ? error.message : String(error));
+    res.status(502).json({ error: 'Test email could not be sent' });
   }
 });
 
@@ -1470,15 +1495,17 @@ if (envUser && envKey) {
 console.log('Cover art:        ', isCoverArtAvailable() ? '✓ enabled' : '✗ disabled (set NAVIDROME_URL)');
 console.log('------------------------');
 
+function wrappedSummary(uid: string, year: number) {
+  const range = yearBounds(year);
+  const recap = getRecap(getDb(), uid, range, 'plays');
+  const summary = getSummary(getDb(), uid, range) as { total_plays: number; total_hours: number | null };
+  return { plays: summary.total_plays, hours: summary.total_hours ?? 0, topSong: recap.top_songs[0]?.title ?? null, topArtist: recap.top_songs[0]?.artist ?? null };
+}
+
 app.listen(port, (error) => {
   if (error) throw error;
   console.log(`Node Express server listening on http://localhost:${port}`);
   if (mailConfigured()) {
-    startMailScheduler(getMailDb(), (uid, year) => {
-      const range = yearBounds(year);
-      const recap = getRecap(getDb(), uid, range, 'plays');
-      const summary = getSummary(getDb(), uid, range) as { total_plays: number; total_hours: number | null };
-      return { plays: summary.total_plays, hours: summary.total_hours ?? 0, topSong: recap.top_songs[0]?.title ?? null, topArtist: recap.top_songs[0]?.artist ?? null };
-    });
+    startMailScheduler(getMailDb(), wrappedSummary);
   }
 });

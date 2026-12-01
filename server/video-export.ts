@@ -33,6 +33,33 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
   let dir: string | undefined;
   try {
     dir = await mkdtemp(join(tmpdir(), 'rewind-video-'));
+    const audioCache = new Map<string, Buffer>();
+    const uniqueSongs = [...new Map(parsed.filter((slide) => slide.songId !== null).map((slide) => [`${slide.songId}:${slide.offset}`, slide])).entries()];
+    for (let start = 0; start < uniqueSongs.length; start += 3) {
+      const outcomes = await Promise.allSettled(uniqueSongs.slice(start, start + 3).map(async ([key, slide]) => {
+        const url = new URL(`/api/stream/${encodeURIComponent(slide.songId!)}`, `http://127.0.0.1:${process.env['PORT'] || 4000}`);
+        url.searchParams.set('format', 'mp3');
+        url.searchParams.set('offset', String(slide.offset));
+        const response = await fetch(url, { headers: { cookie: req.headers.cookie ?? '', range: 'bytes=0-196607' }, signal: AbortSignal.timeout(30_000) });
+        const contentType = response.headers.get('content-type') ?? '';
+        if (!response.ok || !response.body || !(contentType.startsWith('audio/') || contentType.startsWith('application/octet-stream'))) throw new Error('Could not load a soundtrack');
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        try {
+          while (size < 196_608) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            chunks.push(value); size += value.length;
+          }
+        } finally { await reader.cancel().catch(() => undefined); }
+        return [key, Buffer.concat(chunks).subarray(0, 196_608)] as const;
+      }));
+      for (const outcome of outcomes) {
+        if (outcome.status === 'rejected') throw outcome.reason;
+        audioCache.set(outcome.value[0], outcome.value[1]);
+      }
+    }
     const args: string[] = ['-hide_banner', '-loglevel', 'error', '-y'];
     const filters: string[] = [];
     const pairs: string[] = [];
@@ -44,24 +71,10 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
       args.push('-loop', '1', '-framerate', '10', '-t', '5', '-i', imagePath);
       const videoIndex = input++;
       if (slide.songId) {
-        const url = new URL(`/api/stream/${encodeURIComponent(slide.songId)}`, `http://127.0.0.1:${process.env['PORT'] || 4000}`);
-        url.searchParams.set('format', 'mp3');
-        url.searchParams.set('offset', String(slide.offset));
-        const response = await fetch(url, { headers: { cookie: req.headers.cookie ?? '', range: 'bytes=0-524287' }, signal: AbortSignal.timeout(30_000) });
-        const contentType = response.headers.get('content-type') ?? '';
-        if (!response.ok || !response.body || !(contentType.startsWith('audio/') || contentType.startsWith('application/octet-stream'))) throw new Error('Could not load a soundtrack');
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        try {
-          while (size < 524_288) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            chunks.push(value); size += value.length;
-          }
-        } finally { await reader.cancel().catch(() => undefined); }
         const audioPath = join(dir, `${i}.mp3`);
-        await writeFile(audioPath, Buffer.concat(chunks).subarray(0, 524_288), { mode: 0o600 });
+        const audio = audioCache.get(`${slide.songId}:${slide.offset}`);
+        if (!audio) throw new Error('Soundtrack not loaded');
+        await writeFile(audioPath, audio, { mode: 0o600 });
         args.push('-i', audioPath);
       } else {
         args.push('-f', 'lavfi', '-t', '5', '-i', 'anullsrc=r=44100:cl=stereo');

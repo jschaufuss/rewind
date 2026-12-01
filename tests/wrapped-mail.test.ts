@@ -51,3 +51,23 @@ it('sends a due message once and includes the personal recap link', async () => 
   vi.unstubAllEnvs();
   db.close();
 });
+
+it('sends an explicit test without marking the annual mail as sent', async () => {
+  const { vi } = await import('vitest');
+  const nodemailer = (await import('nodemailer')).default;
+  const sendMail = vi.fn().mockResolvedValue({});
+  const create = vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as never);
+  vi.stubEnv('SMTP_HOST', 'smtp.example.com');
+  vi.stubEnv('SMTP_FROM', 'rewind@example.com');
+  vi.stubEnv('PUBLIC_URL', 'https://rewind.example.com');
+  const { openMailStore, saveMailSettings, sendTestWrappedMail } = await import('../server/wrapped-mail.ts');
+  const db = openMailStore(':memory:');
+  saveMailSettings(db, 'one', 'alice', settings);
+  await sendTestWrappedMail(settings.email, 'alice', 2026, { plays: 4, hours: 2, topSong: 'Song', topArtist: 'Artist' });
+  expect(sendMail).toHaveBeenCalledOnce();
+  expect(sendMail.mock.calls[0]?.[0].subject).toContain('[Test]');
+  expect(db.prepare('SELECT last_sent_year FROM wrapped_mail_settings WHERE user_id = ?').get('one')).toEqual({ last_sent_year: null });
+  db.close();
+  create.mockRestore();
+  vi.unstubAllEnvs();
+});
