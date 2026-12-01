@@ -39,12 +39,13 @@ export class DashboardState {
   videoNotice = signal('');
   videoProgress = signal('');
 
-  async exportVideo() {
+  /** @param {boolean} [preferSaved] */
+  async exportVideo(preferSaved = false) {
     if (this.exportingVideo.value) return;
     this.exportingVideo.value = true;
     this.videoError.value = '';
     this.videoNotice.value = '';
-    try { this.videoNotice.value = await downloadWrappedVideo((message) => { this.videoProgress.value = message; }); }
+    try { this.videoNotice.value = await downloadWrappedVideo((message) => { this.videoProgress.value = message; }, preferSaved); }
     catch (error) { this.videoError.value = error instanceof Error ? error.message : 'Das Video konnte nicht erstellt werden.'; }
     finally { this.exportingVideo.value = false; this.videoProgress.value = ''; }
   }

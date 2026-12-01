@@ -6,6 +6,7 @@ import { soundtrackFor } from './soundtrack.ts';
 import { parseSort, rankBy, type Sort } from './sort.ts';
 import { getMailSettings, openMailStore, saveMailSettings, sendTestWrappedMail, startMailScheduler } from './wrapped-mail.ts';
 import { exportVideo } from './video-export.ts';
+import { videoDownloadRouter } from './video-download.ts';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import {
@@ -356,6 +357,8 @@ app.get('/api/config', (_req, res) => {
 // --- /api/auth/* ---
 
 const jsonParser = express.json({ limit: '16kb' });
+
+app.use('/api/wrapped-video', videoDownloadRouter(requireAuth));
 
 app.post('/api/export-video', express.json({ limit: '32mb' }), async (req, res) => {
   noCache(res);

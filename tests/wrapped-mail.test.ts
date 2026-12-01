@@ -23,7 +23,10 @@ describe('wrapped mail foundations', () => {
   it('always includes a year-specific link and escapes HTML', () => {
     const message = wrappedMessage('<Alice>', 2026, 'https://rewind.example.com');
     expect(message.text).toContain('https://rewind.example.com/?year=2026');
+    expect(message.text).toContain('https://rewind.example.com/?year=2026&download=1');
     expect(message.html).toContain('Hier geht es zu deinem Wrapped');
+    expect(message.html).toContain('href="https://rewind.example.com/?year=2026&amp;download=1"');
+    expect(message.html).toContain('Video herunterladen');
     expect(message.html).toContain('&lt;Alice&gt;');
     expect(message.html).not.toContain('<Alice>');
   });

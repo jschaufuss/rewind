@@ -86,15 +86,19 @@ export function wrappedMessage(username: string, year: number, baseUrl: string, 
   const url = new URL('/', baseUrl);
   url.searchParams.set('year', String(year));
   const href = url.toString();
+  const downloadUrl = new URL(href);
+  downloadUrl.searchParams.set('download', '1');
+  const downloadHref = downloadUrl.toString();
   const safeName = escapeHtml(username);
   const safeUrl = escapeHtml(href);
+  const safeDownloadUrl = escapeHtml(downloadHref);
   const topSong = summary?.topSong ? escapeHtml(summary.topSong) : 'Deine Musik';
   const topArtist = summary?.topArtist ? escapeHtml(summary.topArtist) : '';
   const stats = summary ? `<p style="font-size:30px;font-weight:bold;margin:0">${summary.plays.toLocaleString('de-DE')} Plays</p><p style="font-size:16px">${summary.hours.toLocaleString('de-DE')} Stunden Musik</p><div style="background:#ff985c;color:#241141;border-radius:20px;padding:20px;margin:24px 0"><p style="font-size:12px;letter-spacing:2px">DEIN TOP-SONG</p><p style="font-size:26px;font-weight:bold;margin:8px 0">${topSong}</p><p>${topArtist}</p></div>` : '';
   return {
     subject: `Dein ${year} Wrapped ist da`,
-    text: `Hallo ${username},\n\nHier geht es zu deinem Wrapped: ${href}\n\nMelde dich mit deinem Navidrome-Konto an, um deinen persönlichen Rückblick zu sehen.`,
-    html: `<div style="background:#11101e;padding:40px 20px;font-family:Arial,sans-serif;color:#fff"><div style="max-width:560px;margin:auto;background:#6025c8;border-radius:20px;padding:40px"><p style="font-size:14px;letter-spacing:3px">● &nbsp; REWIND ${year} &nbsp; ✦</p><h1 style="font-size:42px;line-height:1.05">Dein Jahr.<br>Deine Musik.</h1><p>Hallo ${safeName}, dein persönlicher Musikrückblick wartet auf dich.</p>${stats}<p style="margin:32px 0"><a href="${safeUrl}" style="display:inline-block;background:#caff5a;color:#111;padding:16px 24px;border-radius:999px;text-decoration:none;font-weight:bold">Hier geht es zu deinem Wrapped</a></p><p style="font-size:13px">Melde dich mit deinem Navidrome-Konto an, um deinen Rückblick zu sehen.</p></div></div>`,
+    text: `Hallo ${username},\n\nHier geht es zu deinem Wrapped: ${href}\n\nVideo herunterladen: ${downloadHref}\n\nMelde dich mit deinem Navidrome-Konto an. Falls das Video noch nicht gespeichert ist, wird es nach der Anmeldung erstellt.`,
+    html: `<div style="background:#11101e;padding:40px 20px;font-family:Arial,sans-serif;color:#fff"><div style="max-width:560px;margin:auto;background:#6025c8;border-radius:20px;padding:40px"><p style="font-size:14px;letter-spacing:3px">● &nbsp; REWIND ${year} &nbsp; ✦</p><h1 style="font-size:42px;line-height:1.05">Dein Jahr.<br>Deine Musik.</h1><p>Hallo ${safeName}, dein persönlicher Musikrückblick wartet auf dich.</p>${stats}<p style="margin:32px 0 16px"><a href="${safeUrl}" style="display:inline-block;background:#caff5a;color:#111;padding:16px 24px;border-radius:999px;text-decoration:none;font-weight:bold">Hier geht es zu deinem Wrapped</a></p><p style="margin:0 0 32px"><a href="${safeDownloadUrl}" style="display:inline-block;background:#fff;color:#241141;padding:16px 24px;border-radius:999px;text-decoration:none;font-weight:bold">Video herunterladen</a></p><p style="font-size:13px">Melde dich mit deinem Navidrome-Konto an. Falls das Video noch nicht gespeichert ist, wird es nach der Anmeldung erstellt.</p></div></div>`,
   };
 }
 

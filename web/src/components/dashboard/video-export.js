@@ -5,13 +5,22 @@ import { REWIND_SORT } from '../../shell/rewind-sort.js';
 import { STAT_NAVIGATOR } from './stat-navigator.js';
 import { rangeSlug } from '../../models/range.js';
 
-/** @param {(message: string) => void} progress */
-export async function downloadWrappedVideo(progress) {
+/** @param {(message: string) => void} progress @param {boolean} [preferSaved] */
+export async function downloadWrappedVideo(progress, preferSaved = false) {
   const nav = inject(STAT_NAVIGATOR);
   const range = inject(REWIND_RANGE);
   const sort = inject(REWIND_SORT).current.value;
   const currentRange = range.current.value;
   const params = range.toParams();
+  if (preferSaved && currentRange.kind === 'year') {
+    progress('Gespeichertes Video wird geladen …');
+    const saved = await fetch(`/api/wrapped-video/${encodeURIComponent(currentRange.year)}`, { cache: 'no-store' });
+    if (saved.ok) {
+      downloadBlob(await saved.blob(), `navidrome-rewind-${rangeSlug(currentRange)}.mp4`);
+      return 'Der Download deines gespeicherten Jahresvideos wurde gestartet.';
+    }
+    if (saved.status !== 404) throw new Error('Das gespeicherte Video konnte nicht geladen werden. Bitte melde dich erneut an.');
+  }
   progress('Musik wird vorbereitet …');
   const songs = await inject(NAVIDROME).getSoundtrack(currentRange, sort);
   const { default: html2canvas } = await import('../../../vendor/html2canvas-pro.esm.js');
@@ -78,18 +87,22 @@ export async function downloadWrappedVideo(progress) {
     throw new Error(typeof body?.error === 'string' ? body.error : 'Das Video konnte nicht erstellt werden.');
   }
   const mailAttachment = response.headers.get('X-Rewind-Mail-Attachment');
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
-  try {
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `navidrome-rewind-${rangeSlug(currentRange)}.mp4`;
-    link.click();
-  } finally { setTimeout(() => URL.revokeObjectURL(url), 60_000); }
+  downloadBlob(await response.blob(), `navidrome-rewind-${rangeSlug(currentRange)}.mp4`);
   if (mailAttachment === 'saved') return 'Das Jahresvideo wurde für die nächste Wrapped-Mail gespeichert.';
   if (mailAttachment === 'too-large') return 'Das Video ist für den Mailanhang zu groß; die Mail enthält den Link.';
   if (mailAttachment === 'unavailable') return 'Video heruntergeladen; für die Mail konnte es nicht gespeichert werden.';
   return 'Video heruntergeladen. Für einen Mailanhang wähle ein einzelnes Jahr.';
+}
+
+/** @param {Blob} blob @param {string} filename */
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    link.click();
+  } finally { setTimeout(() => URL.revokeObjectURL(url), 60_000); }
 }
 
 /** @template T @param {Promise<T>} promise @param {number} ms @param {string} message @returns {Promise<T>} */

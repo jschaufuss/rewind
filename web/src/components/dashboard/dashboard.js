@@ -29,6 +29,7 @@ import { STAT_NAVIGATOR } from './stat-navigator.js';
 import { STAT_STORE } from './stat-store.js';
 import { STAT_PARAM } from './stat-traversal.js';
 import { watch } from '../../utils/watch.js';
+import { replaceQuery } from '../../shell/url.js';
 
 /** @import { StatType } from '../../models/types.js' */
 
@@ -84,6 +85,7 @@ export class Dashboard extends SignalElement {
 
   /** @type {{ x: number, y: number } | null} */
   #swipeStart = null;
+  #mailDownloadStarted = false;
 
   connectedCallback() {
     super.connectedCallback();
@@ -109,6 +111,17 @@ export class Dashboard extends SignalElement {
       if (!ready.value) return;
       untracked(() => {
         if (!this.#store.holds(type, range, sort)) void this.#store.load(type, range, sort);
+      });
+    });
+
+    // Email deep links survive login and start once after the requested year is ready.
+    watch(this, () => {
+      const params = queryParams.value;
+      const selected = this.#range.current.value;
+      if (!this.#range.ready.value || params.get('download') !== '1' || selected.kind !== 'year' || params.get('year') !== selected.year || this.#mailDownloadStarted) return;
+      untracked(() => {
+        this.#mailDownloadStarted = true;
+        void replaceQuery({ download: null }, (path) => path === '/').then(() => this.#state.exportVideo(true));
       });
     });
 
