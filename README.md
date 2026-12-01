@@ -2,6 +2,19 @@
 
 A self-hosted "Spotify Wrapped"-style experience for [Navidrome](https://www.navidrome.org/) users. Rewind reads from your Navidrome data directly and turns your scrobble history into a rich, visual recap of your listening habits, broken down by year or across all time.
 
+## Differences from the original Rewind
+
+This fork builds on [BernardoGiordano/rewind](https://github.com/BernardoGiordano/rewind). Compared with the original's `master` at commit `c7fa748` (checked December 1, 2026), it adds:
+
+- **Full Wrapped video export:** Download the selected recap as an MP4 with ten seconds per slide and its matching music. A song continues across consecutive slides and crossfades when the song changes. The original exports individual cards as images.
+- **Scheduled Wrapped email:** Each signed-in user can configure a recipient, annual date, time and time zone. The email includes personal highlights and a link, and a test email can be sent independently of the annual schedule.
+- **Optional video attachment:** If the user previously exported that year's video and it fits the configured size limit, Rewind saves a private copy and attaches it to the annual or test email. Otherwise, the email still contains the link. Videos are not generated automatically for email.
+- **Docker builds from source:** The Dockerfile builds the frontend and server during image creation and includes FFmpeg for video export. Email settings and eligible videos need a separate persistent, writable Rewind data volume; Navidrome's database remains read-only.
+
+Navidrome login, multiple users, listening statistics, music playback, the library and manual scrobbling are already available in the original. This fork does not require each user to save additional Navidrome credentials for scheduled email.
+
+The upstream image `bernardogiordano/rewind:latest` is the original, not this fork. To use these additions, build an image from this repository, for example with `docker build -t rewind:latest .`, and use `rewind:latest` on the same Docker host.
+
 ![Demo2](assets/demo2.png)
 
 ![Demo3](assets/demo3.png)
@@ -48,12 +61,12 @@ NAVIDROME_BASE_PATH=/path/to/your/navidrome/data
 SESSION_SECRET=some-random-secret
 ```
 
-Then use the following compose file:
+Build the image from this fork with `docker build -t rewind:latest .`, then use the following compose file:
 
 ```yaml
 services:
   rewind:
-    image: bernardogiordano/rewind:latest
+    image: rewind:latest
     container_name: rewind
     restart: unless-stopped
     ports:
@@ -63,8 +76,13 @@ services:
       - NAVIDROME_URL=${NAVIDROME_URL}
       - SESSION_SECRET=${SESSION_SECRET:-changeme}
       - DB_PATH=/data/navidrome.db
+      - REWIND_DATA_PATH=/rewind-data/rewind.sqlite
     volumes:
       - ${NAVIDROME_BASE_PATH}/navidrome:/data:ro
+      - rewind-data:/rewind-data
+
+volumes:
+  rewind-data:
 ```
 
 Start it up with `docker compose up -d` and open `http://localhost:42000` in your browser.
