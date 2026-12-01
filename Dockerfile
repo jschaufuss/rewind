@@ -10,7 +10,7 @@ RUN npm run build
 
 FROM node:22-alpine AS runtime
 
-RUN apk add --no-cache python3 make g++
+RUN apk add --no-cache ffmpeg python3 make g++
 WORKDIR /app
 
 COPY package.json package-lock.json ./

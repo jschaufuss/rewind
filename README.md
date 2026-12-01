@@ -18,6 +18,8 @@ Rewind gives you a stories-style slideshow (think Instagram stories) that go thr
 
 Each slide plays a song from your library that fits it, streamed from Navidrome: your #1 song on top songs, the most-played song of your top artist, album, genre or decade, the song you played most in your busiest hour, weekday or month, or during your longest streak. Moving between slides crossfades to the next song. The speaker button next to the export button mutes the music, and hovering it opens a volume slider. Music needs `NAVIDROME_URL`. Browsers hold sound back until your first click or key press on the page.
 
+**Wrapped herunterladen** prepares all slides for the selected period and downloads an MP4 with five seconds per slide and its matching music. Preparation and encoding can take some time; keep the page open until the download starts. The server requires FFmpeg with H.264 and AAC support (included in the Docker image). Temporary images and audio are removed after the export. For scheduled email, the existing link remains available; no Navidrome password is stored for unattended video creation.
+
 ## Library and manual scrobbles
 
 Open **Library** to browse artists, albums, and songs, including music with no recorded listens.

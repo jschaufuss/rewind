@@ -80,11 +80,11 @@ export class StatStore {
       const shown = key(type, range, sort);
       const data = await inject(NAVIDROME).getStat(type, range, sort, request.signal);
       if (request.signal.aborted) return;
+      this.#shown = shown;
       batch(() => {
         /** @type {Signal<unknown>} */ (this.data[type]).value = data;
         this.loading.value = false;
       });
-      this.#shown = shown;
     } catch {
       if (request.signal.aborted) return;
       batch(() => {

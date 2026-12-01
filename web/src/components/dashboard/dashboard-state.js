@@ -3,6 +3,7 @@ import { inject, signal, token } from '@srljs/core';
 import { rangeSlug } from '../../models/range.js';
 import { REWIND_RANGE } from '../../shell/rewind-range.js';
 import { STAT_NAVIGATOR } from './stat-navigator.js';
+import { downloadWrappedVideo } from './video-export.js';
 
 /** @import { InjectionToken } from '@core/foundation/types.js' */
 
@@ -33,6 +34,17 @@ export const DASHBOARD = token('Dashboard');
  */
 export class DashboardState {
   cardMode = signal(readCardMode());
+  exportingVideo = signal(false);
+  videoError = signal('');
+
+  async exportVideo() {
+    if (this.exportingVideo.value) return;
+    this.exportingVideo.value = true;
+    this.videoError.value = '';
+    try { await downloadWrappedVideo(); }
+    catch (error) { this.videoError.value = error instanceof Error ? error.message : 'Das Video konnte nicht erstellt werden.'; }
+    finally { this.exportingVideo.value = false; }
+  }
 
   /** @param {CardMode} mode */
   selectCardMode(mode) {

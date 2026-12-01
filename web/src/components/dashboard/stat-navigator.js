@@ -1,4 +1,4 @@
-import { computed, currentPath, effect, signal, token, untracked } from '@srljs/core';
+import { computed, currentPath, effect, queryParams, signal, token, untracked } from '@srljs/core';
 
 import { STAT_DEFINITIONS } from '../../models/stats.js';
 import { replaceQuery } from '../../shell/url.js';
@@ -92,7 +92,7 @@ export class StatNavigator {
       this.#current.value = statParam;
     }
 
-    if (localStorage.getItem(AUTOPLAY_KEY) !== 'false') this.startAutoplay();
+    if (queryParams.value.get('export') !== '1' && localStorage.getItem(AUTOPLAY_KEY) !== 'false') this.startAutoplay();
   }
 
   /** @param {StatType} type */

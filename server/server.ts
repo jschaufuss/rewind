@@ -5,6 +5,7 @@ import { libraryRouter } from './library.ts';
 import { soundtrackFor } from './soundtrack.ts';
 import { parseSort, rankBy, type Sort } from './sort.ts';
 import { getMailSettings, openMailStore, saveMailSettings, startMailScheduler } from './wrapped-mail.ts';
+import { exportVideo } from './video-export.ts';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import {
@@ -355,6 +356,24 @@ app.get('/api/config', (_req, res) => {
 // --- /api/auth/* ---
 
 const jsonParser = express.json({ limit: '16kb' });
+
+app.post('/api/export-video', express.json({ limit: '32mb' }), async (req, res) => {
+  noCache(res);
+  const auth = requireAuth(req, res);
+  if (!auth) return;
+  if (!req.is('application/json') || req.headers['sec-fetch-site'] === 'cross-site') {
+    res.status(403).json({ error: 'Cross-site submissions are not allowed' });
+    return;
+  }
+  try {
+    const range = resolveRange(req.body?.year, req.body?.from, req.body?.to);
+    const songs = soundtrackFor(getDb(), auth.uid, range, parseSort(req.body?.sort));
+    const allowed = new Set(Object.values(songs).filter((song) => song !== undefined).map((song) => song.id));
+    await exportVideo(req, res, allowed);
+  } catch (error) {
+    if (!res.headersSent) res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid request' });
+  }
+});
 
 let mailDb: Database | null = null;
 function getMailDb(): Database {

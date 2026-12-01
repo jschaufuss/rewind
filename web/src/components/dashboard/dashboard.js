@@ -64,6 +64,9 @@ export class Dashboard extends SignalElement {
   rangeLabel = this.#range.label;
   loading = this.#store.loading;
   error = this.#store.error;
+  exportingVideo = this.#state.exportingVideo;
+  videoError = this.#state.videoError;
+  exportReady = computed(() => this.#range.ready.value && !this.#store.loading.value && this.#store.holds(this.#nav.current.value, this.#range.current.value, this.#sort.current.value));
 
   selectedDef = computed(() => this.#nav.definition.value ?? undefined);
 
@@ -188,6 +191,8 @@ export class Dashboard extends SignalElement {
   exportCard() {
     void this.#state.exportCard();
   }
+
+  exportVideo() { void this.#state.exportVideo(); }
 
   /** Re-runs the current request, for retry after an error. */
   reload() {
