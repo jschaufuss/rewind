@@ -6,7 +6,7 @@ export class MailSettings extends SignalElement {
   date = signal('12-01');
   time = signal('12:00');
   timezone = signal(Intl.DateTimeFormat().resolvedOptions().timeZone || 'Europe/Berlin');
-  enabled = signal(false);
+  enabled = signal(true);
   configured = signal(false);
   loading = signal(true);
   message = signal('');
