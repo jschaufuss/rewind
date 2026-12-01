@@ -73,7 +73,10 @@ export async function downloadWrappedVideo(progress) {
   }
   progress('Musik wird geladen und Video erstellt …');
   const response = await fetch('/api/export-video', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...params, sort, slides }) });
-  if (!response.ok) throw new Error('Das Video konnte nicht erstellt werden.');
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(typeof body?.error === 'string' ? body.error : 'Das Video konnte nicht erstellt werden.');
+  }
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   try {

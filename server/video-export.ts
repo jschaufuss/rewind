@@ -2,12 +2,43 @@ import { spawn } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable, Transform } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
 
 let busy = false;
 const MAX_SLIDES = 14;
 const MAX_IMAGE_BYTES = 2_000_000;
 type Slide = { image: string; songId: string | null; offset: number };
+
+/** Decode a bounded stream rather than treating an arbitrary byte prefix as an MP3. */
+async function prepareAudio(response: globalThis.Response, output: string): Promise<void> {
+  if (!response.body) throw new Error('Empty soundtrack');
+  const child = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', 'pipe:0', '-t', '5', '-vn', '-af', 'aresample=44100,aformat=sample_fmts=s16:channel_layouts=stereo,apad', '-c:a', 'pcm_s16le', output], { stdio: ['pipe', 'ignore', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', (data: Buffer) => { stderr = (stderr + data.toString()).slice(-4000); });
+  let bytes = 0;
+  const limit = new Transform({ transform(chunk: Buffer, _encoding, callback) {
+    bytes += chunk.length;
+    if (bytes > 32 * 1024 * 1024) callback(new Error('Soundtrack exceeds the processing limit'));
+    else callback(null, chunk);
+  } });
+  const source = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
+  const pumping = pipeline(source, limit, child.stdin).catch((error: NodeJS.ErrnoException) => {
+    // ffmpeg closes stdin once five seconds have been decoded.
+    if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_PREMATURE_CLOSE') child.kill();
+    return error;
+  });
+  const timeout = setTimeout(() => child.kill('SIGKILL'), 60_000);
+  const exit = await new Promise<number | null>((resolve, reject) => {
+    child.once('error', reject);
+    child.once('close', resolve);
+  }).finally(() => clearTimeout(timeout));
+  const inputError = await pumping;
+  if (exit !== 0 || (inputError && inputError.code !== 'EPIPE' && inputError.code !== 'ERR_STREAM_PREMATURE_CLOSE')) {
+    throw new Error(`Soundtrack decoding failed: ${stderr || inputError?.message || 'unknown error'}`);
+  }
+}
 
 /** Render the images supplied by the signed-in browser; audio is fetched through its session. */
 export async function exportVideo(req: Request, res: Response, allowedSongIds: Set<string>): Promise<void> {
@@ -33,27 +64,19 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
   let dir: string | undefined;
   try {
     dir = await mkdtemp(join(tmpdir(), 'rewind-video-'));
-    const audioCache = new Map<string, Buffer>();
+    const audioCache = new Map<string, string>();
     const uniqueSongs = [...new Map(parsed.filter((slide) => slide.songId !== null).map((slide) => [`${slide.songId}:${slide.offset}`, slide])).entries()];
     for (let start = 0; start < uniqueSongs.length; start += 3) {
-      const outcomes = await Promise.allSettled(uniqueSongs.slice(start, start + 3).map(async ([key, slide]) => {
+      const outcomes = await Promise.allSettled(uniqueSongs.slice(start, start + 3).map(async ([key, slide], index) => {
         const url = new URL(`/api/stream/${encodeURIComponent(slide.songId!)}`, `http://127.0.0.1:${process.env['PORT'] || 4000}`);
         url.searchParams.set('format', 'mp3');
         url.searchParams.set('offset', String(slide.offset));
-        const response = await fetch(url, { headers: { cookie: req.headers.cookie ?? '', range: 'bytes=0-196607' }, signal: AbortSignal.timeout(30_000) });
+        const response = await fetch(url, { headers: { cookie: req.headers.cookie ?? '' }, signal: AbortSignal.timeout(60_000) });
         const contentType = response.headers.get('content-type') ?? '';
         if (!response.ok || !response.body || !(contentType.startsWith('audio/') || contentType.startsWith('application/octet-stream'))) throw new Error('Could not load a soundtrack');
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let size = 0;
-        try {
-          while (size < 196_608) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            chunks.push(value); size += value.length;
-          }
-        } finally { await reader.cancel().catch(() => undefined); }
-        return [key, Buffer.concat(chunks).subarray(0, 196_608)] as const;
+        const audioPath = join(dir!, `audio-${start + index}.wav`);
+        await prepareAudio(response, audioPath);
+        return [key, audioPath] as const;
       }));
       for (const outcome of outcomes) {
         if (outcome.status === 'rejected') throw outcome.reason;
@@ -71,10 +94,8 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
       args.push('-loop', '1', '-framerate', '10', '-t', '5', '-i', imagePath);
       const videoIndex = input++;
       if (slide.songId) {
-        const audioPath = join(dir, `${i}.mp3`);
-        const audio = audioCache.get(`${slide.songId}:${slide.offset}`);
-        if (!audio) throw new Error('Soundtrack not loaded');
-        await writeFile(audioPath, audio, { mode: 0o600 });
+        const audioPath = audioCache.get(`${slide.songId}:${slide.offset}`);
+        if (!audioPath) throw new Error('Soundtrack not loaded');
         args.push('-i', audioPath);
       } else {
         args.push('-f', 'lavfi', '-t', '5', '-i', 'anullsrc=r=44100:cl=stereo');
@@ -99,8 +120,12 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
       res.download(output, 'rewind-wrapped.mp4', (error) => error ? reject(error) : resolve());
     });
   } catch (error) {
-    console.error('[video-export]', error instanceof Error ? error.message : String(error));
-    if (!res.headersSent) res.status(500).json({ error: 'Video could not be created.' });
+    const detail = error instanceof Error ? error.message : String(error);
+    console.error('[video-export]', detail);
+    const message = /soundtrack/i.test(detail)
+      ? 'Ein Musikausschnitt konnte nicht verarbeitet werden. Bitte prüfe die Rewind-Serverlogs.'
+      : 'Das Video konnte nicht erstellt werden. Bitte prüfe die Rewind-Serverlogs.';
+    if (!res.headersSent) res.status(500).json({ error: message });
   } finally {
     if (dir) await rm(dir, { recursive: true, force: true });
     busy = false;
