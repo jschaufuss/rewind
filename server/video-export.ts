@@ -5,16 +5,18 @@ import { join } from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { Request, Response } from 'express';
+import { saveAnnualVideo } from './video-attachment.ts';
 
 let busy = false;
 const MAX_SLIDES = 14;
 const MAX_IMAGE_BYTES = 2_000_000;
+const SLIDE_SECONDS = 10;
 type Slide = { image: string; songId: string | null; offset: number };
 
 /** Decode a bounded stream rather than treating an arbitrary byte prefix as an MP3. */
 async function prepareAudio(response: globalThis.Response, output: string): Promise<void> {
   if (!response.body) throw new Error('Empty soundtrack');
-  const child = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', 'pipe:0', '-t', '5', '-vn', '-af', 'aresample=44100,aformat=sample_fmts=s16:channel_layouts=stereo,apad', '-c:a', 'pcm_s16le', output], { stdio: ['pipe', 'ignore', 'pipe'] });
+  const child = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', 'pipe:0', '-t', String(SLIDE_SECONDS), '-vn', '-af', 'aresample=44100,aformat=sample_fmts=s16:channel_layouts=stereo,apad', '-c:a', 'pcm_s16le', output], { stdio: ['pipe', 'ignore', 'pipe'] });
   let stderr = '';
   child.stderr.on('data', (data: Buffer) => { stderr = (stderr + data.toString()).slice(-4000); });
   let bytes = 0;
@@ -25,7 +27,7 @@ async function prepareAudio(response: globalThis.Response, output: string): Prom
   } });
   const source = Readable.fromWeb(response.body as Parameters<typeof Readable.fromWeb>[0]);
   const pumping = pipeline(source, limit, child.stdin).catch((error: NodeJS.ErrnoException) => {
-    // ffmpeg closes stdin once five seconds have been decoded.
+    // ffmpeg closes stdin once the required audio has been decoded.
     if (error.code !== 'EPIPE' && error.code !== 'ERR_STREAM_PREMATURE_CLOSE') child.kill();
     return error;
   });
@@ -41,20 +43,22 @@ async function prepareAudio(response: globalThis.Response, output: string): Prom
 }
 
 /** Render the images supplied by the signed-in browser; audio is fetched through its session. */
-export async function exportVideo(req: Request, res: Response, allowedSongIds: Set<string>): Promise<void> {
+export async function exportVideo(req: Request, res: Response, allowedSongIds: Set<string>, userId?: string): Promise<void> {
   const slides: unknown = req.body?.slides;
   if (!Array.isArray(slides) || slides.length < 1 || slides.length > MAX_SLIDES) {
     res.status(400).json({ error: 'Invalid slides' }); return;
   }
   const parsed: Array<{ image: Buffer; songId: string | null; offset: number }> = [];
   for (const raw of slides as Slide[]) {
-    if (!raw || typeof raw.image !== 'string' || !/^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(raw.image) || raw.image.length > 2_700_000 ||
+    if (!raw || typeof raw.image !== 'string' || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(raw.image) || raw.image.length > 2_700_000 ||
       (raw.songId !== null && (typeof raw.songId !== 'string' || !allowedSongIds.has(raw.songId))) ||
       !Number.isInteger(raw.offset) || raw.offset < 0 || raw.offset > 60) {
       res.status(400).json({ error: 'Invalid slide data' }); return;
     }
-    const image = Buffer.from(raw.image.slice('data:image/png;base64,'.length), 'base64');
-    if (image.length > MAX_IMAGE_BYTES || !image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) {
+    const image = Buffer.from(raw.image.slice(raw.image.indexOf(',') + 1), 'base64');
+    const isPng = raw.image.startsWith('data:image/png;') && image.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'));
+    const isJpeg = raw.image.startsWith('data:image/jpeg;') && image.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'));
+    if (image.length > MAX_IMAGE_BYTES || !(isPng || isJpeg)) {
       res.status(400).json({ error: 'Invalid image' }); return;
     }
     parsed.push({ image, songId: raw.songId, offset: raw.offset });
@@ -89,25 +93,25 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
     let input = 0;
     for (let i = 0; i < parsed.length; i++) {
       const slide = parsed[i]!;
-      const imagePath = join(dir, `${i}.png`);
+      const imagePath = join(dir, `${i}.${slide.image[0] === 0xff ? 'jpg' : 'png'}`);
       await writeFile(imagePath, slide.image, { mode: 0o600 });
-      args.push('-loop', '1', '-framerate', '10', '-t', '5', '-i', imagePath);
+      args.push('-loop', '1', '-framerate', '10', '-t', String(SLIDE_SECONDS), '-i', imagePath);
       const videoIndex = input++;
       if (slide.songId) {
         const audioPath = audioCache.get(`${slide.songId}:${slide.offset}`);
         if (!audioPath) throw new Error('Soundtrack not loaded');
         args.push('-i', audioPath);
       } else {
-        args.push('-f', 'lavfi', '-t', '5', '-i', 'anullsrc=r=44100:cl=stereo');
+        args.push('-f', 'lavfi', '-t', String(SLIDE_SECONDS), '-i', 'anullsrc=r=44100:cl=stereo');
       }
       const audioIndex = input++;
-      filters.push(`[${videoIndex}:v]scale=540:960:force_original_aspect_ratio=decrease,pad=540:960:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=10,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`);
-      filters.push(`[${audioIndex}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=5,asetpts=PTS-STARTPTS[a${i}]`);
+      filters.push(`[${videoIndex}:v]scale=720:1280:force_original_aspect_ratio=decrease,pad=720:1280:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=10,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`);
+      filters.push(`[${audioIndex}:a]aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${SLIDE_SECONDS},asetpts=PTS-STARTPTS[a${i}]`);
       pairs.push(`[v${i}][a${i}]`);
     }
     filters.push(`${pairs.join('')}concat=n=${parsed.length}:v=1:a=1[v][a]`);
     const output = join(dir, 'wrapped.mp4');
-    args.push('-filter_complex', filters.join(';'), '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '26', '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', output);
+    args.push('-filter_complex', filters.join(';'), '-map', '[v]', '-map', '[a]', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', output);
     await new Promise<void>((resolve, reject) => {
       const process = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
       let error = '';
@@ -116,6 +120,14 @@ export async function exportVideo(req: Request, res: Response, allowedSongIds: S
       process.on('error', (cause) => { clearTimeout(timer); reject(cause); });
       process.on('close', (code) => { clearTimeout(timer); if (code === 0) resolve(); else reject(new Error(`Video encoder failed: ${error}`)); });
     });
+    // Only a completed annual export is eligible for the user's later mail.
+    const year = req.body?.year;
+    let mailAttachment = 'not-annual';
+    if (userId && typeof year === 'string' && /^\d{4}$/.test(year) && !req.body?.from && !req.body?.to) {
+      try { mailAttachment = await saveAnnualVideo(userId, Number(year), output) ? 'saved' : 'too-large'; }
+      catch (error) { mailAttachment = 'unavailable'; console.error('[video-export] Could not store video for mail:', error instanceof Error ? error.message : String(error)); }
+    }
+    res.setHeader('X-Rewind-Mail-Attachment', mailAttachment);
     await new Promise<void>((resolve, reject) => {
       res.download(output, 'rewind-wrapped.mp4', (error) => error ? reject(error) : resolve());
     });

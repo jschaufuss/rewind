@@ -4,6 +4,7 @@ import nodemailer from 'nodemailer';
 import { chmodSync, mkdirSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname } from 'node:path';
+import { annualVideoAttachment } from './video-attachment.ts';
 
 export type MailSettings = { email: string; month: number; day: number; hour: number; minute: number; timezone: string; enabled: boolean };
 
@@ -107,12 +108,25 @@ function mailTransport() {
   return nodemailer.createTransport({ host, port, secure, requireTLS: !secure && process.env['SMTP_REQUIRE_TLS'] !== 'false', connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 60_000, ...(username && password ? { auth: { user: username, pass: password } } : {}) });
 }
 
-export async function sendTestWrappedMail(email: string, username: string, year: number, summary: WrappedSummary): Promise<void> {
+async function sendWithOptionalVideo(transport: ReturnType<typeof mailTransport>, from: string, to: string, message: ReturnType<typeof wrappedMessage>, userId: string, year: number): Promise<void> {
+  const attachment = await annualVideoAttachment(userId, year);
+  try {
+    await transport.sendMail({ from, to, ...message, ...(attachment ? { attachments: [attachment] } : {}) });
+  } catch (error) {
+    // SMTP 552 means the server rejected the oversized message; retry without
+    // the attachment so the personal link still reaches the recipient.
+    if (!attachment || typeof error !== 'object' || error === null || !('responseCode' in error) || error.responseCode !== 552) throw error;
+    console.warn('[wrapped-mail] Attachment rejected as too large; retrying with link only.');
+    await transport.sendMail({ from, to, ...message });
+  }
+}
+
+export async function sendTestWrappedMail(email: string, username: string, year: number, summary: WrappedSummary, userId: string): Promise<void> {
   const from = process.env['SMTP_FROM'];
   const baseUrl = process.env['PUBLIC_URL'];
   if (!from || !baseUrl) throw new Error('SMTP is not configured');
   const message = wrappedMessage(username, year, baseUrl, summary);
-  await mailTransport().sendMail({ from, to: email, ...message, subject: `[Test] ${message.subject}` });
+  await sendWithOptionalVideo(mailTransport(), from, email, { ...message, subject: `[Test] ${message.subject}` }, userId, year);
 }
 
 export function startMailScheduler(db: Database, summaryFor: (userId: string, year: number) => WrappedSummary): void {
@@ -137,7 +151,7 @@ export function startMailScheduler(db: Database, summaryFor: (userId: string, ye
         if (!claimed.changes) continue;
         try {
           const message = wrappedMessage(row.username, year, baseUrl, summaryFor(row.userId, year));
-          await transport.sendMail({ from, to: row.email, ...message });
+          await sendWithOptionalVideo(transport, from, row.email, message, row.userId, year);
           db.prepare('UPDATE wrapped_mail_settings SET last_sent_year = ?, lease_token = NULL, lease_until = NULL WHERE user_id = ? AND lease_token = ?').run(year, row.userId, lease);
         } catch (error) {
           db.prepare('UPDATE wrapped_mail_settings SET lease_token = NULL, lease_until = ? WHERE user_id = ? AND lease_token = ?').run(Date.now() + 15 * 60_000, row.userId, lease);

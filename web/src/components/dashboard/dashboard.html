@@ -4,6 +4,7 @@
   <div class="fixed top-16 right-4 z-50 flex flex-col items-end gap-2">
     <button type="button" (click)="exportVideo()" [disabled]="exportingVideo" class="rounded-xl bg-selected px-4 py-2 text-sm font-semibold text-on-selected shadow-lg disabled:opacity-60">{{ exportingVideo ? videoProgress : 'Wrapped herunterladen' }}</button>
     <p *if="videoError" role="alert" class="rounded-lg bg-surface-raised p-3 text-sm text-ink">{{ videoError }}</p>
+    <p *if="videoNotice" role="status" class="rounded-lg bg-surface-raised p-3 text-sm text-ink">{{ videoNotice }}</p>
   </div>
   <!-- Sidebar collapse toggle — half on the sidebar, half on main content -->
   <button

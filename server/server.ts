@@ -369,7 +369,7 @@ app.post('/api/export-video', express.json({ limit: '32mb' }), async (req, res) 
     const range = resolveRange(req.body?.year, req.body?.from, req.body?.to);
     const songs = soundtrackFor(getDb(), auth.uid, range, parseSort(req.body?.sort));
     const allowed = new Set(Object.values(songs).filter((song) => song !== undefined).map((song) => song.id));
-    await exportVideo(req, res, allowed);
+    await exportVideo(req, res, allowed, auth.uid);
   } catch (error) {
     if (!res.headersSent) res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid request' });
   }
@@ -433,7 +433,7 @@ app.post('/api/wrapped-mail/test', jsonParser, async (req, res) => {
   testMailLimits.set(auth.uid, now + 60_000);
   try {
     const year = Number(new Intl.DateTimeFormat('en', { timeZone: settings.timezone, year: 'numeric' }).format(new Date()));
-    await sendTestWrappedMail(settings.email, auth.username, year, wrappedSummary(auth.uid, year));
+    await sendTestWrappedMail(settings.email, auth.username, year, wrappedSummary(auth.uid, year), auth.uid);
     res.json({ ok: true });
   } catch (error) {
     console.error('[wrapped-mail] Test failed:', error instanceof Error ? error.message : String(error));

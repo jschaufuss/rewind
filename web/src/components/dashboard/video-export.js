@@ -57,13 +57,13 @@ export async function downloadWrappedVideo(progress) {
         for (const image of images) {
           if (!image.complete || image.naturalWidth === 0) image.setAttribute('data-export-skip', '');
         }
-        const canvas = await withTimeout(html2canvas(/** @type {HTMLElement} */ (card), { scale: 1, useCORS: true, imageTimeout: 8000, backgroundColor: '#11101e', ignoreElements: (element) => element.classList.contains('export-ignore') || element.hasAttribute('data-export-skip') || (element.tagName === 'IMG' && !card.contains(element)), onclone: (clone) => {
+        const canvas = await withTimeout(html2canvas(/** @type {HTMLElement} */ (card), { scale: 4 / 3, useCORS: true, imageTimeout: 8000, backgroundColor: '#11101e', ignoreElements: (element) => element.classList.contains('export-ignore') || element.hasAttribute('data-export-skip') || (element.tagName === 'IMG' && !card.contains(element)), onclone: (clone) => {
           clone.querySelectorAll('.export-show').forEach((element) => { if ('style' in element) /** @type {HTMLElement} */ (element).style.opacity = '1'; });
         } }), 30_000, 'Das Rendern einer Folie hat zu lange gedauert.');
         const song = soundtrack[start + index] ?? null;
         completed += 1;
         progress(`Folien werden vorbereitet: ${completed}/${stats.length}`);
-        return { image: canvas.toDataURL('image/png'), songId: song?.id ?? null, offset: song && song.duration >= 90 ? Math.floor(Math.min(song.duration / 4, 60)) : 0 };
+        return { image: canvas.toDataURL('image/jpeg', 0.92), songId: song?.id ?? null, offset: song && song.duration >= 90 ? Math.floor(Math.min(song.duration / 4, 60)) : 0 };
       } finally { frame.remove(); }
     }));
     for (const outcome of outcomes) {
@@ -77,6 +77,7 @@ export async function downloadWrappedVideo(progress) {
     const body = await response.json().catch(() => null);
     throw new Error(typeof body?.error === 'string' ? body.error : 'Das Video konnte nicht erstellt werden.');
   }
+  const mailAttachment = response.headers.get('X-Rewind-Mail-Attachment');
   const blob = await response.blob();
   const url = URL.createObjectURL(blob);
   try {
@@ -85,6 +86,10 @@ export async function downloadWrappedVideo(progress) {
     link.download = `navidrome-rewind-${rangeSlug(currentRange)}.mp4`;
     link.click();
   } finally { setTimeout(() => URL.revokeObjectURL(url), 60_000); }
+  if (mailAttachment === 'saved') return 'Das Jahresvideo wurde für die nächste Wrapped-Mail gespeichert.';
+  if (mailAttachment === 'too-large') return 'Das Video ist für den Mailanhang zu groß; die Mail enthält den Link.';
+  if (mailAttachment === 'unavailable') return 'Video heruntergeladen; für die Mail konnte es nicht gespeichert werden.';
+  return 'Video heruntergeladen. Für einen Mailanhang wähle ein einzelnes Jahr.';
 }
 
 /** @template T @param {Promise<T>} promise @param {number} ms @param {string} message @returns {Promise<T>} */

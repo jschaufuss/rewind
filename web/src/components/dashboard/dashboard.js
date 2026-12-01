@@ -67,6 +67,7 @@ export class Dashboard extends SignalElement {
   exportingVideo = this.#state.exportingVideo;
   videoProgress = this.#state.videoProgress;
   videoError = this.#state.videoError;
+  videoNotice = this.#state.videoNotice;
   exportReady = computed(() => this.#range.ready.value && !this.#store.loading.value && this.#store.holds(this.#nav.current.value, this.#range.current.value, this.#sort.current.value));
 
   selectedDef = computed(() => this.#nav.definition.value ?? undefined);

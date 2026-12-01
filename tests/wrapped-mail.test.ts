@@ -63,11 +63,49 @@ it('sends an explicit test without marking the annual mail as sent', async () =>
   const { openMailStore, saveMailSettings, sendTestWrappedMail } = await import('../server/wrapped-mail.ts');
   const db = openMailStore(':memory:');
   saveMailSettings(db, 'one', 'alice', settings);
-  await sendTestWrappedMail(settings.email, 'alice', 2026, { plays: 4, hours: 2, topSong: 'Song', topArtist: 'Artist' });
+  await sendTestWrappedMail(settings.email, 'alice', 2026, { plays: 4, hours: 2, topSong: 'Song', topArtist: 'Artist' }, 'one');
   expect(sendMail).toHaveBeenCalledOnce();
   expect(sendMail.mock.calls[0]?.[0].subject).toContain('[Test]');
   expect(db.prepare('SELECT last_sent_year FROM wrapped_mail_settings WHERE user_id = ?').get('one')).toEqual({ last_sent_year: null });
   db.close();
   create.mockRestore();
   vi.unstubAllEnvs();
+});
+
+it('attaches only the matching user and year, and retries a size rejection with the link', async () => {
+  const { vi } = await import('vitest');
+  const { mkdtempSync, writeFileSync, rmSync, statSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const temp = mkdtempSync(join(tmpdir(), 'rewind-mail-video-'));
+  const nodemailer = (await import('nodemailer')).default;
+  const sendMail = vi.fn().mockRejectedValueOnce(Object.assign(new Error('Message too large'), { responseCode: 552 })).mockResolvedValueOnce({});
+  const create = vi.spyOn(nodemailer, 'createTransport').mockReturnValue({ sendMail } as never);
+  vi.stubEnv('REWIND_DATA_PATH', join(temp, 'rewind.sqlite'));
+  vi.stubEnv('MAIL_ATTACHMENT_MAX_BYTES', '100');
+  vi.stubEnv('SMTP_HOST', 'smtp.example.com');
+  vi.stubEnv('SMTP_FROM', 'rewind@example.com');
+  vi.stubEnv('PUBLIC_URL', 'https://rewind.example.com');
+  try {
+    const { saveAnnualVideo, annualVideoAttachment } = await import('../server/video-attachment.ts');
+    const { sendTestWrappedMail } = await import('../server/wrapped-mail.ts');
+    const source = join(temp, 'video.mp4');
+    writeFileSync(source, 'test video');
+    expect(await saveAnnualVideo('one', 2026, source)).toBe(true);
+    expect(statSync((await annualVideoAttachment('one', 2026))!.path).mode & 0o777).toBe(0o600);
+    expect(await annualVideoAttachment('two', 2026)).toBeNull();
+    expect(await annualVideoAttachment('one', 2025)).toBeNull();
+    await sendTestWrappedMail(settings.email, 'alice', 2026, { plays: 4, hours: 2, topSong: 'Song', topArtist: 'Artist' }, 'one');
+    expect(sendMail).toHaveBeenCalledTimes(2);
+    expect(sendMail.mock.calls[0]?.[0].attachments).toHaveLength(1);
+    expect(sendMail.mock.calls[1]?.[0].attachments).toBeUndefined();
+    expect(sendMail.mock.calls[1]?.[0].html).toContain('Hier geht es zu deinem Wrapped');
+    writeFileSync(source, Buffer.alloc(101));
+    expect(await saveAnnualVideo('one', 2026, source)).toBe(false);
+    expect(await annualVideoAttachment('one', 2026)).toBeNull();
+  } finally {
+    create.mockRestore();
+    vi.unstubAllEnvs();
+    rmSync(temp, { recursive: true, force: true });
+  }
 });
