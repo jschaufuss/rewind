@@ -49,8 +49,15 @@ export async function downloadWrappedVideo(progress) {
         const card = doc.querySelector('app-cards-portrait, app-cards-square, app-cards-landscape');
         if (!card || !('style' in card)) throw new Error('Folie konnte nicht geladen werden.');
         await withTimeout(doc.fonts.ready, 8000, 'Schriftarten konnten nicht geladen werden.');
-        await withTimeout(Promise.all([...card.querySelectorAll('img')].map((image) => image.decode().catch(() => undefined))), 8000, 'Ein Cover konnte nicht geladen werden.');
-        const canvas = await withTimeout(html2canvas(/** @type {HTMLElement} */ (card), { scale: 1, useCORS: true, backgroundColor: '#11101e', ignoreElements: (element) => element.classList.contains('export-ignore'), onclone: (clone) => {
+        // The export iframe is outside the viewport. Lazy images there may never
+        // start loading, so explicitly request the covers needed by this card.
+        const images = [...card.querySelectorAll('img')];
+        for (const image of images) image.loading = 'eager';
+        await withTimeout(Promise.all(images.map((image) => image.decode().catch(() => undefined))), 8000, 'Cover timeout').catch(() => undefined);
+        for (const image of images) {
+          if (!image.complete || image.naturalWidth === 0) image.setAttribute('data-export-skip', '');
+        }
+        const canvas = await withTimeout(html2canvas(/** @type {HTMLElement} */ (card), { scale: 1, useCORS: true, imageTimeout: 8000, backgroundColor: '#11101e', ignoreElements: (element) => element.classList.contains('export-ignore') || element.hasAttribute('data-export-skip') || (element.tagName === 'IMG' && !card.contains(element)), onclone: (clone) => {
           clone.querySelectorAll('.export-show').forEach((element) => { if ('style' in element) /** @type {HTMLElement} */ (element).style.opacity = '1'; });
         } }), 30_000, 'Das Rendern einer Folie hat zu lange gedauert.');
         const song = soundtrack[start + index] ?? null;

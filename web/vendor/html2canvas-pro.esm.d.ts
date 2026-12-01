@@ -7,6 +7,7 @@
 export interface Html2CanvasOptions {
   scale: number;
   useCORS: boolean;
+  imageTimeout: number;
   backgroundColor: string | null;
   ignoreElements: (element: Element) => boolean;
   onclone: (document: Document, element: HTMLElement) => void | Promise<void>;
