@@ -10,5 +10,18 @@ services:
       - NAVIDROME_URL=${NAVIDROME_URL}
       - SESSION_SECRET=${SESSION_SECRET:-changeme}
       - DB_PATH=/data/navidrome.db
+      - REWIND_DATA_PATH=/rewind-data/rewind.sqlite
+      - PUBLIC_URL=${PUBLIC_URL:-}
+      - SMTP_HOST=${SMTP_HOST:-}
+      - SMTP_PORT=${SMTP_PORT:-587}
+      - SMTP_SECURE=${SMTP_SECURE:-false}
+      - SMTP_REQUIRE_TLS=${SMTP_REQUIRE_TLS:-true}
+      - SMTP_USER=${SMTP_USER:-}
+      - SMTP_PASSWORD=${SMTP_PASSWORD:-}
+      - SMTP_FROM=${SMTP_FROM:-}
     volumes:
       - ${NAVIDROME_BASE_PATH}/navidrome:/data:ro
+      - rewind-data:/rewind-data
+
+volumes:
+  rewind-data:

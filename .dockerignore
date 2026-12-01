@@ -5,6 +5,7 @@
 !.git/packed-refs
 node_modules
 dist
+data
 coverage
 .env
 .env.*

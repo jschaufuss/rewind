@@ -109,6 +109,13 @@ npm test
 | `NAVIDROME_USER` | (Optional) Pin Rewind to a single Navidrome user — see _Authentication_ below |
 | `NAVIDROME_API_KEY` | (Optional) Password / API key for the pinned user above |
 | `SESSION_SECRET` | (Optional) Secret used to sign session cookies. If unset, Rewind generates one and persists it to `.rewind-session-secret` in the working directory. |
+| `PUBLIC_URL` | Public base URL of this Rewind instance, used for links in email. |
+| `SMTP_HOST`, `SMTP_PORT` | SMTP server and port (port defaults to 587). |
+| `SMTP_SECURE` | Set to `true` for implicit TLS, typically port 465. The default is `false`, allowing STARTTLS. |
+| `SMTP_REQUIRE_TLS` | Defaults to `true`, requiring STARTTLS when `SMTP_SECURE` is false. Set to `false` only if your SMTP relay intentionally runs without TLS. |
+| `SMTP_USER`, `SMTP_PASSWORD` | SMTP credentials, if authentication is required. |
+| `SMTP_FROM` | Sender address, for example `Rewind <rewind@example.com>`. |
+| `REWIND_DATA_PATH` | Writable SQLite file for personal email settings. Persist this file and its directory across container updates. Defaults to `data/rewind.sqlite`. |
 
 Cover art fetching requires `NAVIDROME_URL` to be set. If it's not, Rewind will still work; you just won't see album artwork on the cards.
 
@@ -118,3 +125,9 @@ Rewind supports two modes:
 
 - **Single-user (transparent):** if both `NAVIDROME_USER` and `NAVIDROME_API_KEY` are set and resolve to a real Navidrome user, Rewind auto-logs in everyone who visits as that user.
 - **Multi-user (login):** if either of those variables is missing, Rewind shows a login page where any Navidrome user can sign in with their username and password. Credentials are validated against your Navidrome instance via the Subsonic API. Sessions are stored in an encrypted, `HttpOnly` cookie and persist until logout.
+
+## Wrapped email
+
+Configure `PUBLIC_URL`, `SMTP_HOST`, `SMTP_FROM`, and the other SMTP settings as needed. Mount a writable, persistent directory at `/rewind-data` and set `REWIND_DATA_PATH=/rewind-data/rewind.sqlite`; the bundled Compose file does this. Do not mount the Navidrome database read-write for this feature. Use one Rewind instance for scheduled delivery. `PUBLIC_URL` must be reachable by recipients, who sign in with their own Navidrome credentials.
+
+Each signed-in user can open **Wrapped per E-Mail** from the account menu, enter an address, choose a local date, time and IANA timezone, and enable delivery. The initial date and time are December 1 at 12:00 in the browser's timezone. Delivery is opt-in. The scheduler checks once a minute and catches up after downtime; enabling a schedule after its date has passed sends the current year's message on the next check. The message includes personal listening statistics and a link to the annual recap. A video attachment is not currently available.

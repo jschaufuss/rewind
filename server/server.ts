@@ -4,6 +4,7 @@ import express from 'express';
 import { libraryRouter } from './library.ts';
 import { soundtrackFor } from './soundtrack.ts';
 import { parseSort, rankBy, type Sort } from './sort.ts';
+import { getMailSettings, openMailStore, saveMailSettings, startMailScheduler } from './wrapped-mail.ts';
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { extname, join } from 'node:path';
 import {
@@ -355,6 +356,47 @@ app.get('/api/config', (_req, res) => {
 
 const jsonParser = express.json({ limit: '16kb' });
 
+let mailDb: Database | null = null;
+function getMailDb(): Database {
+  mailDb ??= openMailStore(process.env['REWIND_DATA_PATH'] ?? join(process.cwd(), 'data', 'rewind.sqlite'));
+  return mailDb;
+}
+function mailConfigured(): boolean {
+  const url = process.env['PUBLIC_URL'];
+  if (!process.env['SMTP_HOST'] || !process.env['SMTP_FROM'] || !url) return false;
+  try { return ['http:', 'https:'].includes(new URL(url).protocol); } catch { return false; }
+}
+
+app.get('/api/wrapped-mail', (req, res) => {
+  noCache(res);
+  const auth = requireAuth(req, res);
+  if (!auth) return;
+  try {
+    res.json({ configured: mailConfigured(), settings: getMailSettings(getMailDb(), auth.uid) });
+  } catch {
+    res.status(500).json({ error: 'Could not load mail settings' });
+  }
+});
+
+app.post('/api/wrapped-mail', jsonParser, (req, res) => {
+  noCache(res);
+  const auth = requireAuth(req, res);
+  if (!auth) return;
+  if (!req.is('application/json') || req.headers['sec-fetch-site'] === 'cross-site') {
+    res.status(403).json({ error: 'Cross-site submissions are not allowed' });
+    return;
+  }
+  if (!mailConfigured()) {
+    res.status(503).json({ error: 'SMTP is not configured' });
+    return;
+  }
+  try {
+    res.json(saveMailSettings(getMailDb(), auth.uid, auth.username, req.body));
+  } catch (error) {
+    res.status(400).json({ error: error instanceof Error ? error.message : 'Invalid settings' });
+  }
+});
+
 app.get('/api/auth/me', (req, res) => {
   noCache(res);
   const auth = resolveAuth(req);
@@ -458,7 +500,9 @@ app.get('/api/cover/:id', (req, res) => {
       return;
     }
     res.setHeader('Content-Type', contentType);
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    // Covers are fetched with the current user's Navidrome credentials. A shared
+    // cache must not serve one user's response to another user.
+    res.setHeader('Cache-Control', 'private, no-store');
     proxyRes.pipe(res);
   });
   proxyReq.on('error', (err) => {
@@ -1410,4 +1454,12 @@ console.log('------------------------');
 app.listen(port, (error) => {
   if (error) throw error;
   console.log(`Node Express server listening on http://localhost:${port}`);
+  if (mailConfigured()) {
+    startMailScheduler(getMailDb(), (uid, year) => {
+      const range = yearBounds(year);
+      const recap = getRecap(getDb(), uid, range, 'plays');
+      const summary = getSummary(getDb(), uid, range) as { total_plays: number; total_hours: number | null };
+      return { plays: summary.total_plays, hours: summary.total_hours ?? 0, topSong: recap.top_songs[0]?.title ?? null, topArtist: recap.top_songs[0]?.artist ?? null };
+    });
+  }
 });

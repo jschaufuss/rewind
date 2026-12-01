@@ -20,6 +20,7 @@ export const routes = [
     canActivate: authGuard,
     children: [
       { path: '', component: Dashboard },
+      { path: 'wrapped-mail', load: () => import('./components/mail-settings/mail-settings.js').then((m) => m.MailSettings) },
       { path: 'library', load: () => import('./components/library/library.js').then((m) => m.Library) },
       { path: 'artist/:id', component: ArtistDetail },
     ],

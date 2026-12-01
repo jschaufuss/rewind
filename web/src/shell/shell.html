@@ -113,6 +113,7 @@
       </div>
     </div>
     <div class="border-t border-edge-raised p-1">
+      <a href="/wrapped-mail" class="block rounded-lg px-3 py-2 text-sm font-medium text-ink-soft hover:bg-fill-raised">Wrapped per E-Mail</a>
       <button
         *if="canLogout"
         type="button"
@@ -179,6 +180,7 @@
     aria-orientation="vertical"
     class="medium-up:hidden fixed right-4 top-14 mt-1 w-64 max-h-[calc(100dvh-4.5rem)] overflow-y-auto rounded-xl bg-surface-raised shadow-lg ring-1 ring-edge-raised z-40 py-1 focus:outline-none"
   >
+    <a href="/wrapped-mail" role="menuitem" class="block px-4 py-2.5 text-sm text-ink-soft hover:bg-fill-raised">Wrapped per E-Mail</a>
     <div *if="currentUser" class="flex items-center gap-2 px-4 py-3">
       <app-icon name="heroUserCircle" class="w-5 h-5 shrink-0 text-ink-muted" aria-hidden="true"></app-icon>
       <div class="flex-1 min-w-0">
